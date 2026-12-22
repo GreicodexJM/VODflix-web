@@ -557,6 +557,7 @@ img {
   font-size: 14px;
   font-weight: 700;
   line-height: 1.3;
+  min-height: 2.6em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
