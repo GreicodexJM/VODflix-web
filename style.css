@@ -706,6 +706,39 @@ img {
   font-weight: 800;
 }
 
+
+.season-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.season-tab {
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(22, 33, 49, 0.86);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.season-tab:hover,
+.season-tab:focus-visible {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.season-tab.active {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--amber-ink);
+}
+
 .episode-toolbar .select {
   border-radius: 10px;
   max-width: 100%;

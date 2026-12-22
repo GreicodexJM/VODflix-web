@@ -23,6 +23,7 @@
     catalog: {
       query: '',
       type: '',
+      collection: '',
       page: 0,
       totalPages: 0,
       totalResults: 0,
@@ -337,6 +338,41 @@
       els.prefSelect,
     );
 
+    const collectionDefs = [
+      ['', 'collectionAll'],
+      ['netflix', 'Netflix'],
+      ['disney', 'Disney+'],
+      ['max', 'HBO Max'],
+      ['prime', 'Prime Video'],
+      ['paramount', 'Paramount+'],
+      ['appletv', 'Apple TV+'],
+      ['kids', 'kidsLabel'],
+      ['adult', 'adultLabel'],
+    ];
+    els.collectionSelect = h(
+      'select',
+      {
+        class: 'select',
+        id: 'collectionFilter',
+        'aria-label': t('collectionLabel'),
+        onChange: () => {
+          state.catalog.collection = els.collectionSelect.value;
+          state.catalog.query = els.searchInput ? els.searchInput.value.trim() : state.catalog.query;
+          clearCatalogForNewQuery();
+          if (state.view !== 'browse') navigate('browse', { fresh: true });
+          else loadCatalog(1, false);
+        },
+      },
+      collectionDefs.map(([value, key]) => h('option', { value, text: key === 'collectionAll' ? t('collectionAll') : (strings[key] || key) })),
+    );
+    els.collectionSelect.value = state.catalog.collection;
+    const collectionLabel = h(
+      'label',
+      { class: 'pref', for: 'collectionFilter' },
+      h('span', { text: t('collectionLabel') }),
+      els.collectionSelect,
+    );
+
     const userArea =
       state.authEnabled && state.user
         ? h(
@@ -355,7 +391,7 @@
     els.topbar = h(
       'header',
       { class: 'topbar' },
-      h('div', { class: 'topbar-inner' }, els.brand, els.searchForm, filterGroup, prefLabel, userArea),
+      h('div', { class: 'topbar-inner' }, els.brand, els.searchForm, filterGroup, collectionLabel, prefLabel, userArea),
     );
     els.main = h('main', { class: 'main', id: 'main', tabIndex: '-1' });
     els.toast = h('div', { class: 'toast hidden', role: 'status', 'aria-live': 'polite' });
@@ -538,6 +574,8 @@
   function resetCatalogFilters() {
     state.catalog.query = '';
     state.catalog.type = '';
+    state.catalog.collection = '';
+    if (els.collectionSelect) els.collectionSelect.value = '';
     state.catalog.items = [];
     state.catalog.page = 0;
     state.catalog.totalPages = 0;
@@ -613,6 +651,7 @@
     const params = new URLSearchParams();
     if (c.query !== '') params.set('q', c.query);
     if (c.type !== '') params.set('type', c.type);
+    if (c.collection) params.set('collection', c.collection);
     params.set('page', String(page));
 
     try {
@@ -764,20 +803,12 @@
       }
       view.appendChild(grid);
 
-      if (c.page < c.totalPages) {
+      if (c.loadingMore) {
         view.appendChild(
           h(
             'div',
-            { class: 'load-more-wrap' },
-            h('button', {
-              class: 'btn btn-secondary',
-              type: 'button',
-              disabled: c.loadingMore,
-              text: c.loadingMore ? t('loadingMore') : t('loadMore'),
-              onClick: () => {
-                if (!state.catalog.loadingMore) loadCatalog(state.catalog.page + 1, true);
-              },
-            }),
+            { class: 'load-more-wrap', role: 'status' },
+            h('span', { class: 'state-text', text: t('loadingMore') }),
           ),
         );
       }
@@ -785,6 +816,25 @@
 
     els.main.textContent = '';
     els.main.appendChild(view);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => maybeLoadMoreOnScroll());
+    }
+  }
+
+  let scrollLoadQueued = false;
+  function maybeLoadMoreOnScroll() {
+    if (scrollLoadQueued) return;
+    const c = state.catalog;
+    if (state.view !== 'browse' || c.loading || c.loadingMore || c.error) return;
+    if (c.page <= 0 || c.page >= c.totalPages) return;
+    const doc = document.documentElement;
+    const remaining = doc.scrollHeight - (window.scrollY + window.innerHeight);
+    if (remaining < 700) {
+      scrollLoadQueued = true;
+      loadCatalog(c.page + 1, true).finally(() => {
+        scrollLoadQueued = false;
+      });
+    }
   }
 
   // ---------------------------------------------------------------- detail
@@ -973,25 +1023,36 @@
         state.detailSeason = seasonIndex;
         const countEl = h('span', { class: 'results-info', text: '' });
         const grid = h('div', { class: 'episode-grid' });
-        const select = h(
-          'select',
-          {
-            class: 'select',
-            'aria-label': t('seasonSelectLabel'),
-            onChange: () => {
-              state.detailSeason = Number(select.value) || 0;
-              renderEpisodes(grid, countEl, detail, state.detailSeason);
-            },
-          },
-          seasons.map((season, index) =>
-            h('option', {
-              value: String(index),
-              text: (season.name || '') + ' · ' + t('episodesCount', { count: formatCount(Array.isArray(season.episodes) ? season.episodes.length : 0) }),
+        const tabs = h('div', {
+          class: 'season-tabs',
+          role: 'tablist',
+          'aria-label': t('seasonSelectLabel'),
+        });
+        const syncTabs = () => {
+          Array.from(tabs.children).forEach((tab, index) => {
+            const active = index === state.detailSeason;
+            tab.classList.toggle('active', active);
+            tab.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+        };
+        seasons.forEach((season, index) => {
+          tabs.appendChild(
+            h('button', {
+              class: 'season-tab',
+              type: 'button',
+              role: 'tab',
+              text: season.name || 'Temporada ' + (season.seasonNumber || index + 1),
+              onClick: () => {
+                state.detailSeason = index;
+                syncTabs();
+                renderEpisodes(grid, countEl, detail, index);
+                grid.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              },
             }),
-          ),
-        );
-        select.value = String(seasonIndex);
-        section.appendChild(h('div', { class: 'episode-toolbar' }, select, countEl));
+          );
+        });
+        syncTabs();
+        section.appendChild(h('div', { class: 'episode-toolbar' }, tabs, countEl));
         section.appendChild(grid);
         view.appendChild(section);
         renderEpisodes(grid, countEl, detail, seasonIndex);
@@ -1942,6 +2003,8 @@
       state.listenersAttached = true;
       window.addEventListener('popstate', onPopState);
       window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('scroll', maybeLoadMoreOnScroll, { passive: true });
+      window.addEventListener('resize', maybeLoadMoreOnScroll);
     }
   }
 

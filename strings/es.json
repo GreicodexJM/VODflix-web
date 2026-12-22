@@ -92,5 +92,9 @@
   "logoutAction": "Salir",
   "loggedInAs": "Sesión de {username}",
   "sessionExpired": "Tu sesión expiró. Inicia sesión de nuevo.",
-  "authBrandSubtitle": "Cine y series en casa"
+  "authBrandSubtitle": "Cine y series en casa",
+  "collectionLabel": "Plataforma",
+  "collectionAll": "Todas",
+  "kidsLabel": "Niños",
+  "adultLabel": "Adultos (+18)"
 }
