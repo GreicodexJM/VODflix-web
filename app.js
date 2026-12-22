@@ -18,7 +18,13 @@
     view: 'browse',
     preferredAudio: 'latino',
     authEnabled: false,
+    authRequired: false,
     user: null,
+    profile: null,
+    profilePin: '',
+    profiles: [],
+    continueItems: [],
+    continueSeq: 0,
     listenersAttached: false,
     catalog: {
       query: '',
@@ -55,6 +61,19 @@
       }
     }
     return text;
+  }
+
+  function profileHeaders() {
+    const headers = {};
+    if (state.profile && state.profile.username) {
+      headers['X-Vodflix-Profile'] = state.profile.username;
+      if (state.profilePin) headers['X-Vodflix-Pin'] = state.profilePin;
+    }
+    return headers;
+  }
+
+  function jsonHeaders() {
+    return Object.assign({ Accept: 'application/json', 'Content-Type': 'application/json' }, profileHeaders());
   }
 
   class ApiError extends Error {
@@ -112,9 +131,10 @@
     try {
       response = await fetch(path, {
         method,
-        headers: hasBody
-          ? { Accept: 'application/json', 'Content-Type': 'application/json' }
-          : { Accept: 'application/json' },
+        headers: Object.assign(
+          hasBody ? { Accept: 'application/json', 'Content-Type': 'application/json' } : { Accept: 'application/json' },
+          profileHeaders(),
+        ),
         body: hasBody ? JSON.stringify(options.body) : undefined,
         keepalive: options.keepalive === true,
         cache: 'no-store',
@@ -373,20 +393,36 @@
       els.collectionSelect,
     );
 
-    const userArea =
-      state.authEnabled && state.user
-        ? h(
-            'div',
-            { class: 'user-area' },
-            h('span', { class: 'user-chip', text: t('loggedInAs', { username: state.user.username }) }),
-            h('button', {
-              class: 'btn btn-ghost btn-sm',
-              type: 'button',
-              text: t('logoutAction'),
-              onClick: logout,
-            }),
-          )
-        : null;
+    const currentProfile = state.profile || state.user || null;
+    const userArea = currentProfile
+      ? h(
+          'div',
+          { class: 'user-area' },
+          h('span', { class: 'user-chip', text: t('profileChip', { username: currentProfile.username }) }),
+          h('button', {
+            class: 'btn btn-ghost btn-sm',
+            type: 'button',
+            text: t('changeProfileAction'),
+            onClick: switchProfile,
+          }),
+          currentProfile.role === 'admin'
+            ? h('button', {
+                class: 'btn btn-ghost btn-sm',
+                type: 'button',
+                text: t('manageProfilesAction'),
+                onClick: openProfilesManager,
+              })
+            : null,
+          state.authRequired
+            ? h('button', {
+                class: 'btn btn-ghost btn-sm',
+                type: 'button',
+                text: t('logoutAction'),
+                onClick: logout,
+              })
+            : null,
+        )
+      : null;
 
     els.topbar = h(
       'header',
@@ -587,6 +623,9 @@
 
   function showBrowse() {
     document.title = t('documentTitle');
+    if (state.catalog.query === '' && state.catalog.type === '' && !state.catalog.collection) {
+      void refreshContinue();
+    }
     if (els.searchInput && els.searchInput.value !== state.catalog.query) {
       els.searchInput.value = state.catalog.query;
     }
@@ -637,6 +676,9 @@
   async function loadCatalog(page, append) {
     const c = state.catalog;
     const seq = ++c.requestSeq;
+    if (!append && page === 1 && c.query === '' && c.type === '' && !c.collection) {
+      void refreshContinue();
+    }
     c.loading = true;
     c.loadingMore = append;
     c.error = null;
@@ -707,6 +749,79 @@
     return t('titlesCount', { total: formatCount(c.totalResults) });
   }
 
+  async function refreshContinue() {
+    const seq = ++state.continueSeq;
+    try {
+      const data = await api('/api/continue?limit=20');
+      if (seq !== state.continueSeq) return;
+      state.continueItems = Array.isArray(data && data.items) ? data.items : [];
+    } catch (_error) {
+      if (seq !== state.continueSeq) return;
+      state.continueItems = [];
+    }
+    if (state.view === 'browse') renderBrowse();
+  }
+
+  async function startContinuePlayback(item) {
+    if (!item || !item.id) return;
+    try {
+      showToast(t('loadingCatalog'));
+      const detail = await api('/api/title/' + encodeURIComponent(item.id));
+      const episode = item.episode ? findEpisode(detail, item.episode.id) : null;
+      const body = {
+        titleId: item.id,
+        client: 'web',
+        hls: true,
+        preferredAudio: preferredAudioList(),
+      };
+      if (episode) body.episodeId = episode.id;
+      const play = await api('/api/play', { method: 'POST', body });
+      state.detail = detail;
+      state.watchData = { play, detail, episode };
+      navigate('watch', { playId: play.playId, titleId: item.id, episodeId: episode ? episode.id : null });
+    } catch (error) {
+      showToast(errorMessage(error, 'playbackError'));
+    }
+  }
+
+  function renderContinueRow() {
+    if (!Array.isArray(state.continueItems) || state.continueItems.length === 0) return null;
+    const row = h('div', { class: 'continue-row' });
+    for (const item of state.continueItems) {
+      const ep = item.episode || null;
+      const progress = item.progress || {};
+      const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
+      const subtitle = ep ? episodeCode(ep.seasonNumber, ep.episodeNumber) + ' · ' + ep.name : (item.year ? String(item.year) : '');
+      row.appendChild(
+        h(
+          'button',
+          {
+            class: 'continue-card',
+            type: 'button',
+            'aria-label': t('continueWatching') + ': ' + item.title,
+            onClick: () => startContinuePlayback(item),
+          },
+          h('div', { class: 'continue-poster' }, cardPoster(item, 'poster')),
+          h(
+            'div',
+            { class: 'continue-info' },
+            h('span', { class: 'continue-title', text: item.title }),
+            h('span', { class: 'continue-sub', text: subtitle }),
+            percent > 0
+              ? h('div', { class: 'progress-bar' }, h('span', { class: 'progress-fill', style: { width: Math.max(3, percent) + '%' } }))
+              : null,
+          ),
+        ),
+      );
+    }
+    return h(
+      'section',
+      { class: 'continue-section', 'aria-label': t('continueWatching') },
+      h('h2', { class: 'section-title', text: t('continueWatching') }),
+      row,
+    );
+  }
+
   function renderBrowse() {
     const c = state.catalog;
     const view = h('section', { class: 'view', id: 'browseView' });
@@ -732,6 +847,10 @@
       return;
     }
 
+    if (c.query === '' && !c.type && !c.collection) {
+      const continueRow = renderContinueRow();
+      if (continueRow) view.appendChild(continueRow);
+    }
     view.appendChild(h('p', { class: 'results-info', text: resultsInfoText() }));
 
     if (c.error) {
@@ -927,6 +1046,10 @@
     const seasons = Array.isArray(detail.seasons) ? detail.seasons : [];
     const season = seasons[seasonIndex] || null;
     const episodes = season && Array.isArray(season.episodes) ? season.episodes : [];
+    const historyById = new Map();
+    for (const entry of Array.isArray(detail.watchHistory) ? detail.watchHistory : []) {
+      if (entry && entry.episodeId) historyById.set(entry.episodeId, entry);
+    }
     grid.textContent = '';
     countEl.textContent = t('episodesCount', { count: formatCount(episodes.length) });
     if (episodes.length === 0) {
@@ -935,11 +1058,13 @@
     }
     for (const episode of episodes) {
       const code = episodeCode(episode.seasonNumber, episode.episodeNumber);
+      const watched = historyById.get(episode.id);
+      const completed = watched && watched.completed;
       grid.appendChild(
         h(
           'button',
           {
-            class: 'episode-card',
+            class: 'episode-card' + (completed ? ' watched' : ''),
             type: 'button',
             'aria-label': code + ' · ' + episode.name,
             onClick: () => navigate('releases', { titleId: detail.id, episodeId: episode.id }),
@@ -951,6 +1076,7 @@
             h('span', { class: 'episode-name', text: episode.name || code }),
             Number(episode.runtime) > 0 ? h('span', { class: 'episode-runtime', text: t('episodeRuntime', { minutes: episode.runtime }) }) : null,
           ),
+          completed ? h('span', { class: 'episode-watched', text: '✓ ' + t('episodeWatched') }) : null,
           episode.overview ? h('span', { class: 'episode-overview', text: episode.overview }) : null,
         ),
       );
@@ -1335,7 +1461,7 @@
         // El usuario salió mientras el servidor preparaba el HLS: liberar la sesión.
         fetch('/api/play/' + encodeURIComponent(play.playId) + '/stop', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          headers: jsonHeaders(),
           body: '{}',
           keepalive: true,
         }).catch(() => {});
@@ -1764,10 +1890,11 @@
       positionSeconds: pos,
       durationSeconds: dur,
     };
+    if (state.profile && state.profile.username) body.profile = state.profile.username;
     if (w.play.episodeId) body.episodeId = w.play.episodeId;
     fetch('/api/resume', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: jsonHeaders(),
       body: JSON.stringify(body),
       keepalive: !!keepalive,
     }).catch(() => {});
@@ -1784,15 +1911,69 @@
     const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : w.totalDurationHint;
     if (dur > 0) {
       const body = { titleId: w.detail.id, positionSeconds: dur, durationSeconds: dur };
+      if (state.profile && state.profile.username) body.profile = state.profile.username;
       if (w.play.episodeId) body.episodeId = w.play.episodeId;
       fetch('/api/resume', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: jsonHeaders(),
         body: JSON.stringify(body),
         keepalive: true,
       }).catch(() => {});
     }
     w.endedOverlay.classList.remove('hidden');
+    const next = nextEpisodeOf(w.detail, w.episode);
+    if (next) {
+      const heading = w.endedOverlay.querySelector('h2');
+      if (heading) heading.textContent = t('loadingNextEpisode');
+      startAutoNext(w, next);
+    }
+  }
+
+  function nextEpisodeOf(detail, episode) {
+    if (!detail || !episode) return null;
+    const all = [];
+    for (const season of Array.isArray(detail.seasons) ? detail.seasons : []) {
+      const eps = Array.isArray(season.episodes) ? season.episodes.slice().sort((a, b) => Number(a.episodeNumber) - Number(b.episodeNumber)) : [];
+      for (const ep of eps) all.push(ep);
+    }
+    const index = all.findIndex((ep) => ep.id === episode.id);
+    if (index < 0 || index >= all.length - 1) return null;
+    return all[index + 1];
+  }
+
+  async function startAutoNext(w, next) {
+    if (state.watch !== w) return;
+    try {
+      const rel = w.play && w.play.release ? w.play.release : {};
+      const body = {
+        titleId: w.detail.id,
+        episodeId: next.id,
+        client: 'web',
+        hls: true,
+        preferredAudio: preferredAudioList(),
+      };
+      if (rel.provider) body.preferProvider = rel.provider;
+      if (rel.quality) body.preferQuality = rel.quality;
+      if (rel.audio && rel.audio.language) body.preferAudioLanguage = rel.audio.language;
+      const play = await api('/api/play', { method: 'POST', body });
+      if (state.watch !== w) {
+        fetch('/api/play/' + encodeURIComponent(play.playId) + '/stop', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: '{}',
+          keepalive: true,
+        }).catch(() => {});
+        return;
+      }
+      const detail = w.detail;
+      cleanupWatch({ save: false });
+      state.watchData = { play, detail, episode: next };
+      navigate('watch', { playId: play.playId, titleId: detail.id, episodeId: next.id });
+    } catch (error) {
+      const heading = w.endedOverlay && w.endedOverlay.querySelector('h2');
+      if (heading) heading.textContent = t('nextEpisodeError');
+      showToast(errorMessage(error, 'playbackError'));
+    }
   }
 
   function cleanupWatch(options) {
@@ -1841,17 +2022,372 @@
 
     if (opts.save !== false && w.play && w.play.playId) {
       const body = {};
+      if (state.profile && state.profile.username) body.profile = state.profile.username;
       if (w.startedFeature && pos > 1 && dur > 1) {
         body.positionSeconds = pos;
         body.durationSeconds = dur;
       }
       fetch('/api/play/' + encodeURIComponent(w.play.playId) + '/stop', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: jsonHeaders(),
         body: JSON.stringify(body),
         keepalive: opts.keepalive === true,
       }).catch(() => {});
     }
+  }
+
+  // ------------------------------------------------------------------ perfiles
+
+  function profileRoleLabel(profile) {
+    if (!profile) return '';
+    if (profile.role === 'admin') return t('profileAdmin');
+    const rating = String(profile.maxRating || 'x');
+    if (rating === 'kids') return t('profileKids');
+    if (rating === 'pg13') return t('profilePg13');
+    if (rating === 'r') return t('profileR');
+    return t('profileAdult');
+  }
+
+  function selectProfile(profile, pin) {
+    state.profile = {
+      id: profile.id,
+      username: profile.username,
+      role: profile.role,
+      maxRating: profile.maxRating,
+      hasPin: !!profile.hasPin,
+    };
+    state.profilePin = pin || '';
+    startApp();
+  }
+
+  function showPinModal(profile, onSuccess) {
+    const overlay = h('div', { class: 'modal-backdrop' });
+    const close = () => overlay.remove();
+    const errorEl = h('p', { class: 'inline-error hidden', role: 'alert' });
+    const pinInput = h('input', {
+      class: 'login-input',
+      type: 'password',
+      inputmode: 'numeric',
+      maxlength: '6',
+      autocomplete: 'off',
+      'aria-label': t('adminPinLabel'),
+      placeholder: t('adminPinPlaceholder'),
+    });
+    const submit = h('button', { class: 'btn btn-primary', type: 'submit', text: t('accept') });
+    const form = h(
+      'form',
+      {
+        class: 'login-form',
+        onSubmit: async (event) => {
+          event.preventDefault();
+          const pin = pinInput.value.trim();
+          if (pin === '') {
+            errorEl.textContent = t('adminPinRequired');
+            errorEl.classList.remove('hidden');
+            return;
+          }
+          submit.disabled = true;
+          try {
+            await api('/api/auth/verify-pin', { method: 'POST', body: { username: profile.username, pin } });
+            close();
+            onSuccess(pin);
+          } catch (error) {
+            errorEl.textContent = errorMessage(error, 'adminPinWrong');
+            errorEl.classList.remove('hidden');
+            submit.disabled = false;
+            pinInput.select();
+          }
+        },
+      },
+      h('label', { class: 'login-field' }, h('span', { text: t('adminPinLabel') }), pinInput),
+      errorEl,
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h('button', { class: 'btn btn-secondary', type: 'button', text: t('cancel'), onClick: close }),
+        submit,
+      ),
+    );
+    const card = h(
+      'div',
+      { class: 'modal-card' },
+      h('h2', { text: t('adminPinTitle', { username: profile.username }) }),
+      h('p', { class: 'modal-subtitle', text: t('adminPinSubtitle') }),
+      form,
+    );
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+    document.body.appendChild(overlay);
+    window.setTimeout(() => pinInput.focus(), 60);
+  }
+
+  async function showProfilePicker(message) {
+    if (state.watch) cleanupWatch({ save: true });
+    state.view = 'profiles';
+    state.profile = null;
+    state.profilePin = '';
+    document.body.classList.remove('watching');
+    document.title = t('profilesPageTitle');
+    const app = document.getElementById('app');
+    app.textContent = '';
+
+    const statusEl = h('p', {
+      class: 'login-status' + (message ? '' : ' hidden'),
+      role: 'status',
+      text: message || '',
+    });
+    const grid = h('div', { class: 'profile-grid' });
+    const card = h(
+      'div',
+      { class: 'login-card profile-picker-card' },
+      h(
+        'div',
+        { class: 'login-brand' },
+        h('span', { class: 'brand-mark', 'aria-hidden': 'true', text: '▶' }),
+        h('span', { text: t('appTitle') }),
+      ),
+      h('h1', { class: 'login-title', text: t('profilesTitle') }),
+      h('p', { class: 'login-subtitle', text: t('profilesSubtitle') }),
+      grid,
+      statusEl,
+    );
+    app.appendChild(h('main', { class: 'login-screen' }, card));
+
+    let profiles = [];
+    try {
+      const data = await api('/api/auth/profiles');
+      profiles = Array.isArray(data && data.profiles) ? data.profiles : [];
+    } catch (error) {
+      statusEl.textContent = errorMessage(error, 'serverDown');
+      statusEl.classList.remove('hidden');
+      return;
+    }
+    state.profiles = profiles;
+    if (profiles.length === 0) {
+      statusEl.textContent = t('profilesEmpty');
+      statusEl.classList.remove('hidden');
+      return;
+    }
+    for (const profile of profiles) {
+      const button = h(
+        'button',
+        {
+          class: 'profile-card',
+          type: 'button',
+          'aria-label': profile.username,
+          onClick: () => {
+            if (profile.role === 'admin') {
+              showPinModal(profile, (pin) => selectProfile(profile, pin));
+            } else {
+              selectProfile(profile, '');
+            }
+          },
+        },
+        h('span', { class: 'profile-avatar', 'aria-hidden': 'true', text: String(profile.username || '?').trim().charAt(0).toUpperCase() }),
+        h('span', { class: 'profile-name', text: profile.username }),
+        h('span', { class: 'profile-role', text: profileRoleLabel(profile) }),
+      );
+      grid.appendChild(button);
+    }
+    const first = grid.querySelector('button');
+    if (first) window.setTimeout(() => first.focus(), 50);
+  }
+
+  function switchProfile() {
+    if (state.authRequired) {
+      logout();
+      return;
+    }
+    if (state.watch) cleanupWatch({ save: true });
+    state.profile = null;
+    state.profilePin = '';
+    state.continueItems = [];
+    showProfilePicker();
+  }
+
+  async function openProfilesManager() {
+    const overlay = h('div', { class: 'modal-backdrop' });
+    const close = () => overlay.remove();
+    const card = h('div', { class: 'modal-card profiles-modal' });
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+    document.body.appendChild(overlay);
+
+    const messageEl = h('p', { class: 'login-status hidden', role: 'status' });
+    const setMessage = (text, isError) => {
+      messageEl.textContent = text || '';
+      messageEl.classList.toggle('hidden', !text);
+      messageEl.classList.toggle('inline-error', !!isError);
+    };
+
+    const usernameInput = h('input', { class: 'login-input', type: 'text', placeholder: t('profileNameLabel'), 'aria-label': t('profileNameLabel') });
+    const passwordInput = h('input', { class: 'login-input', type: 'password', placeholder: t('profilePasswordLabel'), 'aria-label': t('profilePasswordLabel') });
+    const ratingSelect = h(
+      'select',
+      { class: 'select', 'aria-label': t('profileRatingLabel') },
+      [
+        ['x', t('ratingAdult')],
+        ['r', t('ratingR')],
+        ['pg13', t('ratingPg13')],
+        ['kids', t('ratingKids')],
+      ].map(([value, label]) => h('option', { value, text: label })),
+    );
+    const roleSelect = h(
+      'select',
+      { class: 'select', 'aria-label': t('profileRoleLabel') },
+      [
+        ['member', t('roleMember')],
+        ['admin', t('roleAdmin')],
+      ].map(([value, label]) => h('option', { value, text: label })),
+    );
+    const pinInput = h('input', { class: 'login-input', type: 'password', inputmode: 'numeric', maxlength: '6', placeholder: t('profilePinLabel'), 'aria-label': t('profilePinLabel') });
+
+    const listEl = h('div', { class: 'profile-admin-list' });
+
+    const loadList = async () => {
+      try {
+        const data = await api('/api/auth/profiles');
+        state.profiles = Array.isArray(data && data.profiles) ? data.profiles : [];
+      } catch (error) {
+        setMessage(errorMessage(error, 'serverDown'), true);
+        return;
+      }
+      listEl.textContent = '';
+      for (const profile of state.profiles) {
+        const rowRating = h(
+          'select',
+          { class: 'select', 'aria-label': t('profileRatingLabel') },
+          [
+            ['x', t('ratingAdult')],
+            ['r', t('ratingR')],
+            ['pg13', t('ratingPg13')],
+            ['kids', t('ratingKids')],
+          ].map(([value, label]) => h('option', { value, text: label })),
+        );
+        rowRating.value = profile.maxRating || 'x';
+        const rowPin = h('input', {
+          class: 'login-input profile-row-pin',
+          type: 'password',
+          inputmode: 'numeric',
+          maxlength: '6',
+          placeholder: profile.hasPin ? t('profilePinChange') : t('profilePinSet'),
+          'aria-label': t('profilePinLabel'),
+        });
+        const saveBtn = h('button', {
+          class: 'btn btn-secondary btn-sm',
+          type: 'button',
+          text: t('save'),
+          onClick: async () => {
+            const body = { maxRating: rowRating.value };
+            const pin = rowPin.value.trim();
+            if (pin !== '') body.pin = pin;
+            try {
+              await api('/api/auth/profiles/' + encodeURIComponent(profile.username), { method: 'PUT', body });
+              setMessage(t('profileUpdated', { username: profile.username }), false);
+              if (state.profile && state.profile.username.toLowerCase() === profile.username.toLowerCase()) {
+                state.profile.maxRating = rowRating.value;
+                if (pin !== '') state.profile.hasPin = true;
+              }
+              await loadList();
+            } catch (error) {
+              setMessage(errorMessage(error, 'genericError'), true);
+            }
+          },
+        });
+        const deleteBtn = h('button', {
+          class: 'btn btn-ghost btn-sm',
+          type: 'button',
+          text: t('delete'),
+          disabled: state.profile && state.profile.username.toLowerCase() === profile.username.toLowerCase(),
+          onClick: async () => {
+            if (!window.confirm(t('profileDeleteConfirm', { username: profile.username }))) return;
+            try {
+              await api('/api/auth/profiles/' + encodeURIComponent(profile.username), { method: 'DELETE' });
+              setMessage(t('profileDeleted', { username: profile.username }), false);
+              await loadList();
+            } catch (error) {
+              setMessage(errorMessage(error, 'genericError'), true);
+            }
+          },
+        });
+        listEl.appendChild(
+          h(
+            'div',
+            { class: 'profile-admin-row' },
+            h(
+              'div',
+              { class: 'profile-admin-name' },
+              h('strong', { text: profile.username }),
+              h('span', { class: 'profile-role', text: profileRoleLabel(profile) }),
+            ),
+            h('div', { class: 'profile-admin-fields' }, rowRating, rowPin, saveBtn, deleteBtn),
+          ),
+        );
+      }
+    };
+
+    const createForm = h(
+      'form',
+      {
+        class: 'profile-admin-form',
+        onSubmit: async (event) => {
+          event.preventDefault();
+          const username = usernameInput.value.trim();
+          if (username === '') {
+            setMessage(t('profileNameRequired'), true);
+            return;
+          }
+          const password = passwordInput.value;
+          if (password !== '' && password.length < 8) {
+            setMessage(t('profilePasswordShort'), true);
+            return;
+          }
+          const body = {
+            username,
+            role: roleSelect.value,
+            maxRating: ratingSelect.value,
+          };
+          if (password !== '') body.password = password;
+          const pin = pinInput.value.trim();
+          if (pin !== '') body.pin = pin;
+          try {
+            await api('/api/auth/profiles', { method: 'POST', body });
+            usernameInput.value = '';
+            passwordInput.value = '';
+            pinInput.value = '';
+            setMessage(t('profileCreated', { username }), false);
+            await loadList();
+          } catch (error) {
+            setMessage(errorMessage(error, 'genericError'), true);
+          }
+        },
+      },
+      h('div', { class: 'profile-admin-grid' }, usernameInput, passwordInput, roleSelect, ratingSelect, pinInput),
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h('button', { class: 'btn btn-primary', type: 'submit', text: t('createProfileAction') }),
+      ),
+    );
+
+    card.append(
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('h2', { text: t('manageProfilesTitle') }),
+        h('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: t('close'), onClick: close }),
+      ),
+      h('h3', { text: t('createProfileTitle') }),
+      createForm,
+      messageEl,
+      h('h3', { text: t('existingProfilesTitle') }),
+      listEl,
+    );
+    await loadList();
   }
 
   // ------------------------------------------------------------------ auth
@@ -1911,7 +2447,10 @@
               body: { username: userInput.value.trim(), password: passwordInput.value },
             });
             state.user = result && result.user ? result.user : null;
-            state.authEnabled = !result || result.authEnabled !== false;
+            state.profile = state.user;
+            state.profilePin = '';
+            state.authEnabled = true;
+            state.authRequired = !result || result.authEnabled !== false;
             startApp();
           } catch (error) {
             errorEl.textContent = errorMessage(error, 'loginError');
@@ -1953,6 +2492,7 @@
   function handleSessionExpired() {
     if (!state.authEnabled || state.view === 'login') return;
     state.user = null;
+    state.profile = null;
     showLoginScreen(t('sessionExpired'));
   }
 
@@ -1964,6 +2504,8 @@
     }
     if (state.watch) cleanupWatch({ save: true });
     state.user = null;
+    state.profile = null;
+    state.profilePin = '';
     state.authEnabled = true;
     showLoginScreen();
   }
@@ -1993,6 +2535,7 @@
     state.releases = null;
     state.watch = null;
     state.watchData = null;
+    state.continueItems = [];
     state.catalog = freshCatalogState(state.catalog.requestSeq);
     state.view = 'browse';
     buildShell();
@@ -2024,20 +2567,27 @@
       const response = await fetch('/api/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' });
       if (response.ok) {
         const me = await response.json();
-        // authRequired=false (cliente en la LAN) entra directo sin pantalla de login.
-        state.authEnabled = me && me.authEnabled === true && me.authRequired !== false;
+        state.authRequired = !!(me && me.authEnabled === true && me.authRequired !== false);
+        state.authEnabled = state.authRequired;
         state.user = me && me.user ? me.user : null;
       }
     } catch (_error) {
       state.authEnabled = false;
+      state.authRequired = false;
       state.user = null;
     }
 
-    if (state.authEnabled && !state.user) {
+    if (state.authRequired && !state.user) {
       showLoginScreen();
       return;
     }
-    startApp();
+    if (state.authRequired && state.user) {
+      state.profile = state.user;
+      state.profilePin = '';
+      startApp();
+      return;
+    }
+    showProfilePicker();
   }
 
   if (document.readyState === 'loading') {
