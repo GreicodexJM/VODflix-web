@@ -371,6 +371,9 @@
       ['kdrama', 'Dramas coreanos'],
       ['jdrama', 'Dramas japoneses'],
       ['cdrama', 'Dramas chinos'],
+      ['documentales', 'Documentales'],
+      ['cine_latino', 'Cine latino'],
+      ['top_rated', 'Mejor valoradas'],
       ['kids', 'kidsLabel'],
       ['adult', 'adultLabel'],
     ];

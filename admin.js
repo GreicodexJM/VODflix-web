@@ -559,7 +559,7 @@
     ));
 
     const subtabs = h('div', { class: 'subtabs' });
-    for (const [key, label] of [['pago', 'Recargar'], ['perfiles', 'Perfiles'], ['movimientos', 'Movimientos']]) {
+    for (const [key, label] of [['pago', 'Recargar'], ['perfiles', 'Perfiles'], ['dispositivos', 'Dispositivos'], ['movimientos', 'Movimientos']]) {
       subtabs.appendChild(h('button', {
         class: 'subtab' + (tab === key ? ' active' : ''), type: 'button', text: label,
         onClick: () => { state.detailTab = key; renderAccountModal(); },
@@ -569,18 +569,27 @@
 
     if (tab === 'pago') modal.appendChild(renderAccountPayTab(a));
     else if (tab === 'perfiles') modal.appendChild(renderProfilesTab(a, details));
+    else if (tab === 'dispositivos') modal.appendChild(renderDevicesTab(a, details));
     else modal.appendChild(renderMovementsTab(details));
 
     modal.appendChild(h('div', { class: 'danger-zone' },
-      h('button', { class: 'btn btn-danger btn-sm', type: 'button', text: 'Vencer ahora', onClick: async () => {
-        if (!confirm('¿Suspender inmediatamente esta cuenta?')) return;
-        try {
-          await api(`/api/admin/accounts/${a.id}/expire`, { method: 'POST' });
-          toast('Cuenta vencida', 'ok');
-          await loadAll();
-          await openAccount(a.id, state.detailTab);
-        } catch (err) { toast(err.message, 'error'); }
-      }}),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn btn-secondary btn-sm', type: 'button', text: 'Recordar por WhatsApp', onClick: async () => {
+          try {
+            await api(`/api/admin/accounts/${a.id}/remind`, { method: 'POST' });
+            toast('Recordatorio enviado por WhatsApp', 'ok');
+          } catch (err) { toast(err.message, 'error'); }
+        }}),
+        h('button', { class: 'btn btn-danger btn-sm', type: 'button', text: 'Vencer ahora', onClick: async () => {
+          if (!confirm('¿Suspender inmediatamente esta cuenta?')) return;
+          try {
+            await api(`/api/admin/accounts/${a.id}/expire`, { method: 'POST' });
+            toast('Cuenta vencida', 'ok');
+            await loadAll();
+            await openAccount(a.id, state.detailTab);
+          } catch (err) { toast(err.message, 'error'); }
+        }}),
+      ),
     ));
     openModal(modal);
   }
@@ -749,6 +758,40 @@
       } catch (err) { msg.textContent = err.message; msg.className = 'inline-msg error'; }
     }}));
     wrap.appendChild(msg);
+    return wrap;
+  }
+
+  function renderDevicesTab(a, details) {
+    const wrap = h('div', {});
+    wrap.appendChild(h('div', { class: 'section-label', text: 'Dispositivos vinculados' }));
+    const list = h('div', { class: 'timeline' });
+    const devices = Array.isArray(details.devices) ? details.devices : [];
+    for (const d of devices) {
+      const revoked = !!d.revokedAt;
+      const btn = h('button', {
+        class: 'btn btn-danger btn-sm', type: 'button', text: revoked ? 'Revocado' : 'Revocar',
+        disabled: revoked,
+        onClick: async () => {
+          if (!confirm(`¿Revocar el acceso de «${d.name || d.platform || 'dispositivo'}»?`)) return;
+          try {
+            await api(`/api/admin/accounts/${a.id}/devices/${d.id}`, { method: 'DELETE' });
+            toast('Dispositivo revocado', 'ok');
+            const refreshed = await api(`/api/admin/accounts/${a.id}`);
+            state.detail = refreshed;
+            renderAccountModal();
+          } catch (err) { toast(err.message, 'error'); }
+        },
+      });
+      list.appendChild(h('div', { class: 'timeline-item' },
+        h('div', {},
+          h('strong', { text: d.name || 'Dispositivo' }),
+          h('div', { class: 'sub', text: `${d.platform || 'tv'} · vinculado ${formatDateTime(d.createdAt)}${revoked ? ' · revocado ' + formatDateTime(d.revokedAt) : ''}` }),
+        ),
+        btn,
+      ));
+    }
+    if (devices.length === 0) list.appendChild(h('div', { class: 'empty', text: 'No hay dispositivos vinculados.' }));
+    wrap.appendChild(list);
     return wrap;
   }
 
