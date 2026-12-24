@@ -670,12 +670,65 @@
   function renderProfilesTab(a, details) {
     const wrap = h('div', {});
     wrap.appendChild(h('div', { class: 'section-label', text: 'Perfiles de la cuenta' }));
-    const list = h('div', { class: 'profile-list' });
+    const list = h('div', { class: 'profile-edit-list' });
     for (const p of details.profiles || []) {
-      list.appendChild(h('span', { class: 'profile-chip' }, p.username, h('span', { class: 'muted', text: RATING_LABEL[p.maxRating] || p.maxRating })));
+      const nameInput = h('input', { class: 'input', value: p.username, 'aria-label': 'Nombre del perfil' });
+      const ratingSelect = h('select', { class: 'select', 'aria-label': 'Clasificación' }, Object.entries(RATING_LABEL).map(([v, l]) => h('option', { value: v, text: l })));
+      ratingSelect.value = p.maxRating || 'x';
+      const pinInput = h('input', { class: 'input', type: 'password', inputmode: 'numeric', maxlength: '6', placeholder: p.hasPin ? 'PIN actual (dejar vacío)' : 'PIN opcional', 'aria-label': 'PIN del perfil' });
+      const rowMsg = h('div', { class: 'inline-msg' });
+      const saveBtn = h('button', { class: 'btn btn-secondary btn-sm', type: 'button', text: 'Guardar', onClick: async () => {
+        rowMsg.textContent = '';
+        const name = nameInput.value.trim();
+        if (!name) { rowMsg.textContent = 'El nombre no puede estar vacío.'; rowMsg.className = 'inline-msg error'; return; }
+        saveBtn.disabled = true;
+        try {
+          const body = { name, maxRating: ratingSelect.value };
+          if (pinInput.value.trim() !== '') body.pin = pinInput.value.trim();
+          await api(`/api/admin/accounts/${a.id}/profiles/${encodeURIComponent(p.username)}`, { method: 'PUT', body });
+          toast('Perfil actualizado', 'ok');
+          await loadAll();
+          const refreshed = await api(`/api/admin/accounts/${a.id}`);
+          state.detail = refreshed;
+          renderAccountModal();
+        } catch (err) {
+          rowMsg.textContent = err.message; rowMsg.className = 'inline-msg error';
+          saveBtn.disabled = false;
+        }
+      }});
+      const deleteBtn = h('button', { class: 'btn btn-danger btn-sm', type: 'button', text: 'Eliminar', onClick: async () => {
+        if (!confirm(`¿Eliminar el perfil «${p.username}»?`)) return;
+        deleteBtn.disabled = true;
+        try {
+          await api(`/api/admin/accounts/${a.id}/profiles/${encodeURIComponent(p.username)}`, { method: 'DELETE' });
+          toast('Perfil eliminado', 'ok');
+          await loadAll();
+          const refreshed = await api(`/api/admin/accounts/${a.id}`);
+          state.detail = refreshed;
+          renderAccountModal();
+        } catch (err) {
+          rowMsg.textContent = err.message; rowMsg.className = 'inline-msg error';
+          deleteBtn.disabled = false;
+        }
+      }});
+      list.appendChild(h('div', { class: 'profile-edit-row' },
+        h('div', { class: 'profile-edit-avatar', text: initials(p.username) }),
+        h('div', { class: 'profile-edit-fields' },
+          h('div', { class: 'form-grid two' },
+            h('label', { class: 'field' }, 'Nombre', nameInput),
+            h('label', { class: 'field' }, 'Clasificación', ratingSelect),
+            h('label', { class: 'field' }, 'PIN', pinInput),
+          ),
+          h('div', { class: 'row', style: { marginTop: '8px' } }, saveBtn, deleteBtn),
+          rowMsg,
+        ),
+      ));
     }
-    if (!details.profiles || details.profiles.length === 0) list.appendChild(h('span', { class: 'muted', text: 'Sin perfiles' }));
+    if (!details.profiles || details.profiles.length === 0) list.appendChild(h('div', { class: 'empty', text: 'Sin perfiles' }));
     wrap.appendChild(list);
+
+    wrap.appendChild(h('div', { class: 'divider' }));
+    wrap.appendChild(h('div', { class: 'section-label', text: 'Agregar perfil' }));
     const name = h('input', { class: 'input', placeholder: 'Nombre del nuevo perfil (ej. Niños)' });
     const rating = h('select', { class: 'select' }, Object.entries(RATING_LABEL).map(([v, l]) => h('option', { value: v, text: l })));
     const msg = h('div', { class: 'inline-msg' });
@@ -684,11 +737,12 @@
       h('label', { class: 'field' }, 'Clasificación', rating),
     ));
     wrap.appendChild(h('div', { style: { height: '10px' } }));
-    wrap.appendChild(h('button', { class: 'btn btn-secondary btn-block', type: 'button', text: 'Agregar perfil', onClick: async () => {
+    wrap.appendChild(h('button', { class: 'btn btn-primary btn-block', type: 'button', text: 'Agregar perfil', onClick: async () => {
       if (!name.value.trim()) { msg.textContent = 'Escribe un nombre.'; msg.className = 'inline-msg error'; return; }
       try {
         await api(`/api/admin/accounts/${a.id}/profiles`, { method: 'POST', body: { name: name.value.trim(), maxRating: rating.value } });
         toast('Perfil agregado', 'ok');
+        await loadAll();
         const refreshed = await api(`/api/admin/accounts/${a.id}`);
         state.detail = refreshed;
         renderAccountModal();
