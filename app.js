@@ -367,6 +367,10 @@
       ['prime', 'Prime Video'],
       ['paramount', 'Paramount+'],
       ['appletv', 'Apple TV+'],
+      ['anime', 'Anime'],
+      ['kdrama', 'Dramas coreanos'],
+      ['jdrama', 'Dramas japoneses'],
+      ['cdrama', 'Dramas chinos'],
       ['kids', 'kidsLabel'],
       ['adult', 'adultLabel'],
     ];

@@ -166,5 +166,9 @@
   "linkTvSuccessSubtitle": "Ya puedes volver a la TV y elegir tu perfil.",
   "openAppAction": "Abrir DalePlay",
   "linkTvAccount": "Cuenta: {name}",
-  "linkTvLoginFirst": "Entra con tu WhatsApp y cédula para autorizar la TV."
+  "linkTvLoginFirst": "Entra con tu WhatsApp y cédula para autorizar la TV.",
+  "anime": "Anime",
+  "kdrama": "Dramas coreanos",
+  "jdrama": "Dramas japoneses",
+  "cdrama": "Dramas chinos"
 }
