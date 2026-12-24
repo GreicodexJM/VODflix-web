@@ -20,6 +20,7 @@
     authEnabled: false,
     authRequired: false,
     user: null,
+    account: null,
     profile: null,
     profilePin: '',
     profiles: [],
@@ -156,7 +157,7 @@
       const message =
         data && data.error && data.error.message ? data.error.message : t('genericError');
       const code = data && data.error && data.error.code ? data.error.code : 'HTTP';
-      if (response.status === 401 && path !== '/api/auth/login' && state.authEnabled) {
+      if (response.status === 401 && !path.startsWith('/api/auth/') && state.authEnabled) {
         handleSessionExpired();
       }
       throw new ApiError(response.status, code, message);
@@ -2123,7 +2124,7 @@
     window.setTimeout(() => pinInput.focus(), 60);
   }
 
-  async function showProfilePicker(message) {
+  async function showProfilePicker(message, profilesOverride) {
     if (state.watch) cleanupWatch({ save: true });
     state.view = 'profiles';
     state.profile = null;
@@ -2156,13 +2157,17 @@
     app.appendChild(h('main', { class: 'login-screen' }, card));
 
     let profiles = [];
-    try {
-      const data = await api('/api/auth/profiles');
-      profiles = Array.isArray(data && data.profiles) ? data.profiles : [];
-    } catch (error) {
-      statusEl.textContent = errorMessage(error, 'serverDown');
-      statusEl.classList.remove('hidden');
-      return;
+    if (Array.isArray(profilesOverride)) {
+      profiles = profilesOverride;
+    } else {
+      try {
+        const data = await api('/api/auth/profiles');
+        profiles = Array.isArray(data && data.profiles) ? data.profiles : [];
+      } catch (error) {
+        statusEl.textContent = errorMessage(error, 'serverDown');
+        statusEl.classList.remove('hidden');
+        return;
+      }
     }
     state.profiles = profiles;
     if (profiles.length === 0) {
@@ -2196,6 +2201,14 @@
   }
 
   function switchProfile() {
+    if (state.authRequired && state.account && Array.isArray(state.account.profiles) && state.account.profiles.length > 0) {
+      if (state.watch) cleanupWatch({ save: true });
+      state.profile = null;
+      state.profilePin = '';
+      state.continueItems = [];
+      showProfilePicker('', state.account.profiles);
+      return;
+    }
     if (state.authRequired) {
       logout();
       return;
@@ -2392,6 +2405,91 @@
 
   // ------------------------------------------------------------------ auth
 
+  function renderOtpCard(container, options) {
+    const opts = options || {};
+    const errorEl = h('p', { class: 'inline-error login-error hidden', role: 'alert' });
+    const phoneInput = h('input', {
+      class: 'login-input', type: 'tel', inputmode: 'tel', autocomplete: 'tel',
+      placeholder: '04121234567', 'aria-label': t('whatsappLabel'),
+    });
+    const cedulaInput = h('input', {
+      class: 'login-input', type: 'text', inputmode: 'text', autocomplete: 'off',
+      placeholder: 'V12345678', 'aria-label': t('cedulaLabel'),
+    });
+    const codeInput = h('input', {
+      class: 'login-input', type: 'text', inputmode: 'numeric', maxlength: '6', autocomplete: 'one-time-code',
+      placeholder: '123456', 'aria-label': t('otpLabel'),
+    });
+    const sendBtn = h('button', { class: 'btn btn-primary login-submit', type: 'submit', text: t('sendOtpAction') });
+    const verifyBtn = h('button', { class: 'btn btn-primary login-submit', type: 'submit', text: t('verifyOtpAction') });
+    const backBtn = h('button', {
+      class: 'btn btn-secondary btn-block', type: 'button', text: t('back'),
+      onClick: () => { codeStep.classList.add('hidden'); dataStep.classList.remove('hidden'); errorEl.classList.add('hidden'); },
+    });
+    const dataStep = h('form', {
+      class: 'login-form',
+      onSubmit: async (event) => {
+        event.preventDefault();
+        errorEl.classList.add('hidden');
+        sendBtn.disabled = true;
+        sendBtn.textContent = t('sendingOtp');
+        try {
+          await api('/api/auth/otp/request', {
+            method: 'POST',
+            body: { phone: phoneInput.value.trim(), cedula: cedulaInput.value.trim() },
+          });
+          dataStep.classList.add('hidden');
+          codeStep.classList.remove('hidden');
+          codeInput.value = '';
+          codeInput.focus();
+          errorEl.textContent = t('otpSent');
+          errorEl.classList.remove('hidden');
+          errorEl.classList.remove('inline-error');
+          errorEl.classList.add('login-status');
+        } catch (error) {
+          errorEl.textContent = errorMessage(error, 'genericError');
+          errorEl.classList.remove('hidden');
+          errorEl.classList.add('inline-error');
+        } finally {
+          sendBtn.disabled = false;
+          sendBtn.textContent = t('sendOtpAction');
+        }
+      },
+    },
+      h('label', { class: 'login-field' }, h('span', { text: t('whatsappLabel') }), phoneInput),
+      h('label', { class: 'login-field' }, h('span', { text: t('cedulaLabel') }), cedulaInput),
+      sendBtn,
+    );
+    const codeStep = h('form', {
+      class: 'login-form hidden',
+      onSubmit: async (event) => {
+        event.preventDefault();
+        errorEl.classList.add('hidden');
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = t('verifyingOtp');
+        try {
+          const result = await api('/api/auth/otp/verify', {
+            method: 'POST',
+            body: { phone: phoneInput.value.trim(), cedula: cedulaInput.value.trim(), code: codeInput.value.trim() },
+          });
+          if (opts.onVerified) opts.onVerified(result || {});
+        } catch (error) {
+          errorEl.textContent = errorMessage(error, 'genericError');
+          errorEl.classList.remove('hidden');
+          errorEl.classList.add('inline-error');
+        } finally {
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = t('verifyOtpAction');
+        }
+      },
+    },
+      h('label', { class: 'login-field' }, h('span', { text: t('otpLabel') }), codeInput),
+      verifyBtn,
+      backBtn,
+    );
+    container.append(dataStep, codeStep, errorEl);
+  }
+
   function showLoginScreen(message) {
     if (state.watch) cleanupWatch({ save: true });
     state.view = 'login';
@@ -2400,72 +2498,6 @@
 
     const app = document.getElementById('app');
     app.textContent = '';
-
-    const errorEl = h('p', {
-      class: 'inline-error login-error' + (message ? '' : ' hidden'),
-      role: 'alert',
-      text: message || '',
-    });
-    const userInput = h('input', {
-      class: 'login-input',
-      type: 'text',
-      name: 'username',
-      autocomplete: 'username',
-      autocapitalize: 'none',
-      spellcheck: 'false',
-      required: true,
-      'aria-label': t('usernameLabel'),
-      placeholder: t('usernameLabel'),
-    });
-    const passwordInput = h('input', {
-      class: 'login-input',
-      type: 'password',
-      name: 'password',
-      autocomplete: 'current-password',
-      required: true,
-      'aria-label': t('passwordLabel'),
-      placeholder: t('passwordLabel'),
-    });
-    const submit = h('button', {
-      class: 'btn btn-primary login-submit',
-      type: 'submit',
-      text: t('loginAction'),
-    });
-
-    const form = h(
-      'form',
-      {
-        class: 'login-form',
-        onSubmit: async (event) => {
-          event.preventDefault();
-          errorEl.classList.add('hidden');
-          submit.disabled = true;
-          submit.textContent = t('loggingIn');
-          try {
-            const result = await api('/api/auth/login', {
-              method: 'POST',
-              body: { username: userInput.value.trim(), password: passwordInput.value },
-            });
-            state.user = result && result.user ? result.user : null;
-            state.profile = state.user;
-            state.profilePin = '';
-            state.authEnabled = true;
-            state.authRequired = !result || result.authEnabled !== false;
-            startApp();
-          } catch (error) {
-            errorEl.textContent = errorMessage(error, 'loginError');
-            errorEl.classList.remove('hidden');
-            submit.disabled = false;
-            submit.textContent = t('loginAction');
-            passwordInput.focus();
-          }
-        },
-      },
-      h('label', { class: 'login-field' }, h('span', { text: t('usernameLabel') }), userInput),
-      h('label', { class: 'login-field' }, h('span', { text: t('passwordLabel') }), passwordInput),
-      errorEl,
-      submit,
-    );
 
     const card = h(
       'div',
@@ -2477,21 +2509,96 @@
         h('span', { text: t('appTitle') }),
       ),
       h('p', { class: 'login-brand-sub', text: t('authBrandSubtitle') }),
-      h('h1', { class: 'login-title', text: t('loginTitle') }),
-      h('p', { class: 'login-subtitle', text: t('loginSubtitle') }),
-      form,
+      h('h1', { class: 'login-title', text: t('otpLoginTitle') }),
+      h('p', { class: 'login-subtitle', text: message || t('otpLoginSubtitle') }),
     );
-
+    const formHost = h('div');
+    card.appendChild(formHost);
+    card.appendChild(h('p', { class: 'login-admin-link' },
+      h('a', { href: '/admin', text: t('adminPanelLink') }),
+    ));
+    renderOtpCard(formHost, {
+      onVerified: (result) => {
+        state.authRequired = true;
+        state.authEnabled = true;
+        state.account = result.account || null;
+        const profiles = Array.isArray(result.profiles) ? result.profiles : [];
+        state.profiles = profiles;
+        state.user = profiles[0] || null;
+        showProfilePicker('', profiles);
+      },
+    });
     app.appendChild(h('main', { class: 'login-screen' }, card));
     window.setTimeout(() => {
-      if (userInput.value === '') userInput.focus();
-      else passwordInput.focus();
+      const first = formHost.querySelector('input');
+      if (first) first.focus();
     }, 60);
+  }
+
+  async function showVincularPage() {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code') || '';
+    document.body.classList.remove('watching');
+    document.title = t('linkTvTitle');
+    const app = document.getElementById('app');
+    app.textContent = '';
+    const card = h(
+      'div',
+      { class: 'login-card' },
+      h(
+        'div',
+        { class: 'login-brand' },
+        h('span', { class: 'brand-mark', 'aria-hidden': 'true', text: '▶' }),
+        h('span', { text: t('appTitle') }),
+      ),
+      h('h1', { class: 'login-title', text: t('linkTvTitle') }),
+      h('p', { class: 'login-subtitle', text: code ? t('linkTvSubtitle') : t('linkTvMissingCode') }),
+    );
+    app.appendChild(h('main', { class: 'login-screen' }, card));
+    if (!code) return;
+
+    let me = null;
+    try {
+      const response = await fetch('/api/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (response.ok) me = await response.json();
+    } catch (_) {}
+    if (me && me.user && me.account) {
+      const msg = h('p', { class: 'login-status' });
+      const button = h('button', {
+        class: 'btn btn-primary login-submit', type: 'button', text: t('linkTvConfirmAction'),
+        onClick: async () => {
+          button.disabled = true;
+          try {
+            await api('/api/auth/qr/approve', { method: 'POST', body: { token: code } });
+            card.textContent = '';
+            card.append(
+              h('h1', { class: 'login-title', text: t('linkTvSuccessTitle') }),
+              h('p', { class: 'login-subtitle', text: t('linkTvSuccessSubtitle') }),
+              h('a', { class: 'btn btn-primary login-submit', href: '/', text: t('openAppAction') }),
+            );
+          } catch (error) {
+            msg.textContent = errorMessage(error, 'genericError');
+            msg.classList.add('inline-error');
+            button.disabled = false;
+          }
+        },
+      });
+      card.append(
+        h('p', { class: 'login-subtitle', text: t('linkTvAccount', { name: me.account.name || me.user.username }) }),
+        button, msg,
+      );
+      return;
+    }
+    const formHost = h('div');
+    card.appendChild(h('p', { class: 'login-subtitle', text: t('linkTvLoginFirst') }));
+    card.appendChild(formHost);
+    renderOtpCard(formHost, { onVerified: () => { showVincularPage(); } });
   }
 
   function handleSessionExpired() {
     if (!state.authEnabled || state.view === 'login') return;
     state.user = null;
+    state.account = null;
     state.profile = null;
     showLoginScreen(t('sessionExpired'));
   }
@@ -2504,6 +2611,7 @@
     }
     if (state.watch) cleanupWatch({ save: true });
     state.user = null;
+    state.account = null;
     state.profile = null;
     state.profilePin = '';
     state.authEnabled = true;
@@ -2563,25 +2671,37 @@
     }
 
     state.preferredAudio = loadPreferredAudio();
+    let meData = null;
     try {
       const response = await fetch('/api/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' });
       if (response.ok) {
-        const me = await response.json();
-        state.authRequired = !!(me && me.authEnabled === true && me.authRequired !== false);
+        meData = await response.json();
+        state.authRequired = !!(meData && meData.authEnabled === true && meData.authRequired !== false);
         state.authEnabled = state.authRequired;
-        state.user = me && me.user ? me.user : null;
+        state.user = meData && meData.user ? meData.user : null;
+        state.account = meData && meData.account ? meData.account : null;
       }
     } catch (_error) {
       state.authEnabled = false;
       state.authRequired = false;
       state.user = null;
+      state.account = null;
     }
 
+    if (window.location.pathname === '/vincular') {
+      void showVincularPage();
+      return;
+    }
     if (state.authRequired && !state.user) {
       showLoginScreen();
       return;
     }
     if (state.authRequired && state.user) {
+      if (meData && meData.account && Array.isArray(meData.account.profiles) && meData.account.profiles.length > 0) {
+        state.profiles = meData.account.profiles;
+        showProfilePicker('', meData.account.profiles);
+        return;
+      }
       state.profile = state.user;
       state.profilePin = '';
       startApp();

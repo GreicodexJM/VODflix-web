@@ -1563,3 +1563,6 @@ body.watching .topbar {
   font-size: 12px;
   font-weight: 700;
 }
+.login-admin-link { margin: 16px 0 0; text-align: center; font-size: 13px; }
+.login-admin-link a { color: var(--amber); font-weight: 700; text-decoration: none; }
+.login-status { color: var(--amber-soft) !important; }
