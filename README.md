@@ -1,4 +1,6 @@
-# VODflix — cliente web
+# DalePlay — cliente web
+
+> Documentación actualizada de producto, paridad entre clientes y releases en `/home/javier/docs/` (`FEATURES.md`, `TESTING.md`, `RELEASE_CHECKLIST.md`, `API_CONTRACT.md`). Este README conserva notas técnicas históricas (la app antes se llamaba VODflix).
 
 Cliente web estático de **VODflix** (sin frameworks, sin CDNs ni recursos de terceros). Es un espejo de `server/web/` del repositorio [`VODflix-server`](https://github.com/GreicodexJM/VODflix-server), que es donde el servidor lo sirve en `/` y donde se mantiene el código en ejecución.
 
