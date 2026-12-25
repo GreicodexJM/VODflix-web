@@ -1637,6 +1637,7 @@
       pendingSeek: 0,
       countdownTimer: null,
       saveTimer: null,
+      heartbeatTimer: null,
       mediaRecovered: false,
       endedHandled: false,
       totalDurationHint: Number(play.durationSeconds) || 0,
@@ -1644,6 +1645,14 @@
 
     if (state.watch && state.watch !== w) cleanupWatch({ save: false });
     state.watch = w;
+    w.heartbeatTimer = window.setInterval(() => {
+      if (state.watch !== w || !w.play || !w.play.playId) return;
+      fetch('/api/play/' + encodeURIComponent(w.play.playId) + '/heartbeat', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: '{}',
+      }).catch(() => {});
+    }, 20000);
     state.watchData = data;
 
     featureVideo.addEventListener('playing', () => {
@@ -1993,6 +2002,8 @@
 
     if (w.countdownTimer) clearInterval(w.countdownTimer);
     if (w.saveTimer) clearInterval(w.saveTimer);
+    if (w.heartbeatTimer) clearInterval(w.heartbeatTimer);
+    w.heartbeatTimer = null;
 
     let pos = 0;
     let dur = 0;
